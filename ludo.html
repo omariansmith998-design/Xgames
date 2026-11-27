@@ -75,7 +75,7 @@ canvas{display:block;width:100%;height:auto;border-radius:12px;box-shadow:0 8px 
   <div class="rh"><span>📖 Ludo Rules</span><button id="rulesX">✕ Close</button></div>
   <div id="rb">
     <details open><summary>🎯 Goal &amp; dice</summary><ul>
-      <li>Get all <b>4 tokens home</b> first. No exact roll needed to finish.</li>
+      <li>Get all <b>4 tokens home</b> first. You need an <b>exact roll</b> to land home; a die or Total that would go past home can't be used on that token.</li>
       <li>Each turn you roll <b>two dice</b>. Use each die on any token, or tap <b>Total</b> to move one token both dice at once.</li>
       <li>Split dice freely: with a 3 and a 2, token A can take the 3 and token B the 2.</li>
       <li>A <b>6</b> on a die brings a token out of the yard (single die only, not the Total) and earns <b>another throw</b>.</li>
@@ -162,7 +162,8 @@ function tryMove(s,i,ch){
   if(p===0){if(ch.d>1||v!==6)return null;np=1}
   else{
     if(p===57)return null;
-    np=Math.min(57,p+v);
+    if(p+v>57)return null;/* exact roll needed to get home: a roll that goes past home is no move */
+    np=p+v;
     /* Capture stops the walk: when using the Total, if the square where either
        die alone would land holds a capturable enemy, the token stops and hits it
        there instead of walking on with the leftover steps. Nearest hit wins. */
@@ -390,7 +391,9 @@ function loadState(g){
 addEventListener('message',e=>{
   if(!NET||e.source!==parent)return;
   const m=e.data||{};
-  if(m.t==='init'){netGame(m);$('game').classList.remove('hide');msg('');render();if(HOST&&G.bot[G.turn])later(roll,900)}
+  if(m.t==='init'){netGame(m);$('game').classList.remove('hide');msg('');
+    if(m.g){loadState(m.g);return}/* rejoining mid-match: load the saved board first so an empty one is never broadcast */
+    render();if(HOST&&G.bot[G.turn])later(roll,900)}
   else if(m.t==='state')loadState(m.g);
   else if(m.t==='mic')setMic(!!m.on);
   else if(m.t==='act'&&HOST&&G)handleAct(SEATIDS.findIndex(x=>x.id===m.id),m.a);
