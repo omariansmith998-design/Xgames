@@ -1223,7 +1223,7 @@ window.addEventListener('message', e => {
   if (d.t === 'ready') {
     frameReady = true;
     if ($('gf').src.indexOf('net=1') > -1) {
-      toFrame({ t: 'init', seats: lobby.map(p => ({ id: p.clientId, name: p.name, bot: !!p.isBot })), mode: ludoMode, lv: botLevel, host: isHost, me: myClientId });
+      toFrame({ t: 'init', seats: lobby.map(p => ({ id: p.clientId, name: p.name, bot: !!p.isBot })), mode: ludoMode, lv: botLevel, host: isHost, me: myClientId, g: gs || null });
       toFrame({ t: 'mic', on: micActive });
       if (!isHost && gs) toFrame({ t: 'state', g: gs });
     }
