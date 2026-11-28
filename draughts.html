@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Xgames Draughts</title>
+<style>
+:root{--light:#f5e6c8;--dark:#6b4423;--frame:#3d2314;--red:#c0262d;--redE:#7f1418;--blk:#1c1917;--gold:#facc15;--hint:rgba(250,204,21,.6);--txt:#fef3c7}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(circle at 50% 30%,#4a2c14,#1a0d05)}
+#app{height:100%;display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top,0px) 10px env(safe-area-inset-bottom,0px)}
+header{width:100%;max-width:520px;display:flex;align-items:center;gap:8px;padding:10px 0 4px}
+header h1{flex:1;margin:0;font-size:19px;letter-spacing:.5px}
+.ib{border:0;border-radius:10px;padding:9px 13px;min-height:42px;font-size:15px;background:var(--frame);color:var(--txt);cursor:pointer}
+.ib.live{background:#b91c1c}
+.bar{width:100%;max-width:520px;display:flex;justify-content:space-between;align-items:center;padding:6px 2px;font-size:14px}
+.who{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;background:rgba(0,0,0,.25);border:2px solid transparent;transition:border-color .2s}
+.who.on{border-color:var(--gold)}
+.dot{width:16px;height:16px;border-radius:50%;border:2px solid var(--gold)}
+#board{position:relative;width:min(96vw,calc(100vh - 215px),520px);aspect-ratio:1;border:10px solid var(--frame);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.sq{position:absolute;width:12.5%;height:12.5%}
+.sq.l{background:var(--light)}
+.sq.d{background:var(--dark);cursor:pointer}
+.sq.last{box-shadow:inset 0 0 0 3px rgba(250,204,21,.45)}
+.sq.t::after{content:"";position:absolute;inset:34%;border-radius:50%;background:var(--hint)}
+.pc{position:absolute;width:12.5%;height:12.5%;padding:1.3%;pointer-events:none;transition:left .22s ease,top .22s ease}
+.pc i{display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:50%;font-style:normal;font-size:min(6vw,30px);line-height:1;color:var(--gold)}
+.pc.c0 i{background:radial-gradient(circle at 35% 30%,#ef4444,var(--red) 55%,var(--redE));box-shadow:0 3px 0 var(--redE),0 5px 6px rgba(0,0,0,.5)}
+.pc.c1 i{background:radial-gradient(circle at 35% 30%,#57534e,var(--blk) 60%,#000);box-shadow:0 3px 0 #000,0 5px 6px rgba(0,0,0,.5)}
+.pc.can i{outline:3px solid var(--hint);outline-offset:1px}
+.pc.sel i{outline:3px solid var(--gold);outline-offset:2px}
+#msg{min-height:22px;margin-top:8px;font-size:14px;text-align:center}
+#over{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.7)}
+#over.on{display:flex}
+.card{min-width:250px;padding:22px;text-align:center;background:var(--frame);border:2px solid var(--gold);border-radius:16px}
+.card h2{margin:0 0 14px}
+.card .ib{display:block;width:100%;margin-top:10px;background:#5a3520}
+@media (prefers-reduced-motion:reduce){.pc,.who{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1>♛ Yard Draughts</h1><button class="ib" id="micB" hidden>🎙️</button><button class="ib" id="quitB">✕</button></header>
+  <div class="bar"><div class="who" id="topWho"><span class="dot"></span><span></span></div><span id="topCnt"></span></div>
+  <div id="board"></div>
+  <div class="bar"><div class="who" id="botWho"><span class="dot"></span><span></span></div><span id="botCnt"></span></div>
+  <div id="msg"></div>
+</div>
+<div id="over"><div class="card"><h2 id="overT"></h2><button class="ib" id="againB">Play again</button><button class="ib" id="backB">Back</button></div></div>
+<script>
+/* XGAMES DRAUGHTS: 8x8, men capture backwards, flying kings, capture is mandatory,
+   multi-jumps must be finished, a man only crowns if it ENDS its move on the far row.
+   Online: host's copy is the referee (same postMessage protocol as ludo.html). */
+const $ = id => document.getElementById(id);
+const NET = /[?&]net=1/.test(location.search);
+const COL = ['Red', 'Black'];
+const DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+let G = null, seats = [], me = null, host = !NET, mySide = null, sel = null, prefix = [], sayT = null;
+const sqEls = [], pcEls = {};
+const send = m => { if (window.parent !== window) window.parent.postMessage(m, '*'); };
+
+/* ---------- RULES ---------- */
+function newGame() {
+  const b = Array(64).fill(null); let id = 0;
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if ((r + c) % 2) {
+    if (r < 3) b[r * 8 + c] = { id: id++, c: 1, k: 0 };
+    else if (r > 4) b[r * 8 + c] = { id: id++, c: 0, k: 0 };
+  }
+  return { b, turn: 0, win: null, last: null, n: 0 };
+}
+const at = (b, r, c) => (r < 0 || r > 7 || c < 0 || c > 7) ? undefined : b[r * 8 + c];
+const taken = (caps, r, c) => caps.some(q => q[0] === r && q[1] === c);
+
+/* Captured pieces stay on the board until the move ends: they block, and can't be jumped twice. */
+function capSeqs(b, r, c, p, path, caps, out) {
+  let found = false;
+  for (const [dr, dc] of DIRS) {
+    if (p.k) {
+      let rr = r + dr, cc = c + dc;
+      while (at(b, rr, cc) === null) { rr += dr; cc += dc; }
+      const v = at(b, rr, cc);
+      if (!v || v.c === p.c || taken(caps, rr, cc)) continue;
+      let lr = rr + dr, lc = cc + dc;
+      while (at(b, lr, lc) === null) { found = true; hop(b, r, c, p, lr, lc, rr, cc, path, caps, out); lr += dr; lc += dc; }
+    } else {
+      const v = at(b, r + dr, c + dc);
+      if (!v || v.c === p.c || taken(caps, r + dr, c + dc)) continue;
+      if (at(b, r + 2 * dr, c + 2 * dc) === null) { found = true; hop(b, r, c, p, r + 2 * dr, c + 2 * dc, r + dr, c + dc, path, caps, out); }
+    }
+  }
+  if (!found && caps.length) out.push({ path: path.slice(), caps: caps.slice() });
+}
+function hop(b, r, c, p, lr, lc, cr, cc, path, caps, out) {
+  const nb = b.slice(); nb[r * 8 + c] = null; nb[lr * 8 + lc] = p;
+  path.push([lr, lc]); caps.push([cr, cc]);
+  capSeqs(nb, lr, lc, p, path, caps, out);
+  path.pop(); caps.pop();
+}
+function legal(g, side) {
+  const b = g.b, caps = [], simple = [];
+  b.forEach((p, i) => { if (p && p.c === side) capSeqs(b, i >> 3, i & 7, p, [[i >> 3, i & 7]], [], caps); });
+  if (caps.length) return caps;
+  b.forEach((p, i) => {
+    if (!p || p.c !== side) return;
+    const r = i >> 3, c = i & 7, fwd = p.c === 0 ? -1 : 1;
+    for (const [dr, dc] of DIRS) {
+      if (p.k) { let rr = r + dr, cc = c + dc; while (at(b, rr, cc) === null) { simple.push({ path: [[r, c], [rr, cc]], caps: [] }); rr += dr; cc += dc; } }
+      else if (dr === fwd && at(b, r + dr, c + dc) === null) simple.push({ path: [[r, c], [r + dr, c + dc]], caps: [] });
+    }
+  });
+  return simple;
+}
+function apply(g, mv) {
+  const b = g.b.slice(), [r0, c0] = mv.path[0], [r1, c1] = mv.path[mv.path.length - 1];
+  const p = Object.assign({}, b[r0 * 8 + c0]); b[r0 * 8 + c0] = null;
+  mv.caps.forEach(([r, c]) => { b[r * 8 + c] = null; });
+  if (!p.k && ((p.c === 0 && r1 === 0) || (p.c === 1 && r1 === 7))) p.k = 1;
+  b[r1 * 8 + c1] = p;
+  const ng = { b, turn: 1 - g.turn, win: null, last: mv.path, n: g.n + 1 };
+  if (!legal(ng, ng.turn).length) ng.win = g.turn; /* no pieces or no moves = loss */
+  return ng;
+}
+const samePath = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const startsWith = (path, pre) => pre.every((q, j) => path[j][0] === q[0] && path[j][1] === q[1]);
+
+/* ---------- SOUND ---------- */
+let AC = null;
+function tone(f, d, v, type) {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === 'suspended') AC.resume();
+    const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.4, t + d);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + d);
+  } catch (e) {}
+}
+const sfx = cap => cap ? (tone(220, .16, .5, 'triangle'), setTimeout(() => tone(160, .18, .5, 'triangle'), 90)) : tone(520, .07, .35);
+const fanfare = () => [262, 330, 392, 523, 659].forEach((f, i) => setTimeout(() => tone(f, .3, .3), i * 90));
+
+/* ---------- VIEW ---------- */
+const flip = () => NET && mySide === 1;
+const name = s => (NET && seats[s] && seats[s].name) || COL[s];
+const myTurn = () => !!G && G.win === null && (!NET || G.turn === mySide);
+function place(el, r, c) { const f = flip(); el.style.left = (f ? 7 - c : c) * 12.5 + '%'; el.style.top = (f ? 7 - r : r) * 12.5 + '%'; }
+function say(t) { clearTimeout(sayT); $('msg').textContent = t; sayT = setTimeout(() => { sayT = null; render(); }, 1600); }
+
+function build() {
+  for (let i = 0; i < 64; i++) { const el = document.createElement('div'); el.onclick = () => tap(i); $('board').appendChild(el); sqEls.push(el); }
+}
+function bar(whoId, cntId, side) {
+  const el = $(whoId);
+  el.className = 'who' + (G.win === null && G.turn === side ? ' on' : '');
+  el.children[0].style.background = side ? '#1c1917' : '#c0262d';
+  el.children[1].textContent = name(side) + (NET && side === mySide ? ' (you)' : '');
+  $(cntId).textContent = G.b.filter(p => p && p.c === side).length + ' left';
+}
+function status(LM) {
+  if (G.win !== null) return name(G.win) + ' wins!';
+  if (NET && mySide === null) return 'Watching. ' + name(G.turn) + ' to move.';
+  if (NET && G.turn !== mySide) return 'Waiting for ' + name(G.turn) + '…';
+  const who = NET ? 'Your move' : name(G.turn) + ' to move';
+  return LM.length && LM[0].caps.length ? who + '. Capture is on, you must take!' : who;
+}
+function render() {
+  if (!G) { $('msg').textContent = 'Setting up the board…'; return; }
+  const LM = myTurn() ? legal(G, G.turn) : [];
+  const can = new Set(LM.map(m => m.path[0][0] * 8 + m.path[0][1]));
+  const k = prefix.length, tg = new Set();
+  if (sel !== null) LM.forEach(m => { if (m.path.length > k && startsWith(m.path, prefix)) tg.add(m.path[k][0] * 8 + m.path[k][1]); });
+  const last = new Set((G.last || []).map(([r, c]) => r * 8 + c));
+  sqEls.forEach((el, i) => {
+    place(el, i >> 3, i & 7);
+    el.className = 'sq ' + (((i >> 3) + (i & 7)) % 2 ? 'd' : 'l') + (tg.has(i) ? ' t' : '') + (last.has(i) ? ' last' : '');
+  });
+  const seen = new Set();
+  G.b.forEach((p, i) => {
+    if (!p) return;
+    seen.add(p.id);
+    let el = pcEls[p.id];
+    if (!el) { el = document.createElement('div'); el.appendChild(document.createElement('i')); $('board').appendChild(el); pcEls[p.id] = el; }
+    el.className = 'pc c' + p.c + (i === sel ? ' sel' : '') + (sel === null && can.has(i) ? ' can' : '');
+    el.firstChild.textContent = p.k ? '♛' : '';
+    const spot = (i === sel && k > 1) ? prefix[k - 1] : [i >> 3, i & 7]; /* show the piece mid multi-jump */
+    place(el, spot[0], spot[1]);
+  });
+  Object.keys(pcEls).forEach(id => { if (!seen.has(+id)) { pcEls[id].remove(); delete pcEls[id]; } });
+  const bottom = flip() ? 1 : 0;
+  bar('topWho', 'topCnt', 1 - bottom); bar('botWho', 'botCnt', bottom);
+  if (!sayT) $('msg').textContent = status(LM);
+  $('over').classList.toggle('on', G.win !== null);
+  if (G.win !== null) $('overT').textContent = name(G.win) + ' wins! 🏆';
+  $('againB').hidden = NET && !host;
+}
+
+/* ---------- PLAY ---------- */
+function tap(i) {
+  if (!G || G.win !== null) return;
+  if (!myTurn()) return say(NET && mySide === null ? 'You are watching this game' : 'Wait for your turn');
+  const LM = legal(G, G.turn), r = i >> 3, c = i & 7, p = G.b[i];
+  if (p && p.c === G.turn && prefix.length <= 1) {
+    const mine = LM.filter(m => m.path[0][0] === r && m.path[0][1] === c);
+    if (!mine.length) return say(LM[0].caps.length ? 'You must capture!' : 'That piece can’t move');
+    sel = i; prefix = [[r, c]]; return render();
+  }
+  if (sel === null) return;
+  const k = prefix.length;
+  const cand = LM.filter(m => m.path.length > k && startsWith(m.path, prefix) && m.path[k][0] === r && m.path[k][1] === c);
+  if (!cand.length) { if (k === 1) { sel = null; prefix = []; render(); } else say('Keep jumping, you must finish the capture'); return; }
+  prefix.push([r, c]);
+  const done = cand.find(m => m.path.length === prefix.length);
+  if (done) commit(done); else { sfx(true); render(); }
+}
+function commit(mv) {
+  sel = null; prefix = [];
+  if (NET && !host) send({ t: 'act', a: { path: mv.path } });
+  setGame(apply(G, mv), mv);
+  if (NET && host) send({ t: 'state', g: G });
+}
+function setGame(g, mv) {
+  const prev = G; G = g;
+  if (mv) sfx(mv.caps.length > 0);
+  if (G.win !== null && prev && prev.win === null) fanfare();
+  render();
+}
+function onAct(id, a) { /* host only: referee a guest's move */
+  if (!host || !G || G.win !== null || !a || !Array.isArray(a.path)) return;
+  const side = seats.findIndex(s => s.id === id);
+  if (side !== G.turn) return;
+  const mv = legal(G, side).find(m => samePath(m.path, a.path));
+  if (!mv) { send({ t: 'state', g: G }); return; }
+  setGame(apply(G, mv), mv);
+  send({ t: 'state', g: G });
+}
+function onState(g) { /* guest only: host's board is the truth */
+  if (!g || !Array.isArray(g.b)) return;
+  const prev = G, moved = !prev || g.n !== prev.n;
+  if (moved) { sel = null; prefix = []; }
+  G = g;
+  if (prev && g.n > prev.n) sfx(g.b.filter(Boolean).length < prev.b.filter(Boolean).length);
+  if (G.win !== null && prev && prev.win === null) fanfare();
+  render();
+}
+
+$('againB').onclick = () => {
+  if (NET && !host) return;
+  sel = null; prefix = []; setGame(newGame());
+  if (NET) send({ t: 'state', g: G });
+};
+$('backB').onclick = () => send({ t: 'quit' });
+$('quitB').onclick = () => { if (G && G.win === null && G.n > 0 && !confirm('Leave this game?')) return; send({ t: 'quit' }); };
+$('micB').onclick = () => send({ t: 'mic' });
+
+window.addEventListener('message', e => {
+  if (e.source !== window.parent) return;
+  const d = e.data || {};
+  if (d.t === 'init') {
+    seats = (d.seats || []).slice(0, 2); me = d.me; host = !!d.host;
+    mySide = seats.findIndex(s => s.id === me); if (mySide < 0) mySide = null;
+    $('micB').hidden = false;
+    if (d.g && Array.isArray(d.g.b)) setGame(d.g);          /* resume after refresh */
+    else if (host) { setGame(newGame()); send({ t: 'state', g: G }); }
+    else render();
+  } else if (d.t === 'state' && !host) onState(d.g);
+  else if (d.t === 'act') onAct(d.id, d.a);
+  else if (d.t === 'mic') { $('micB').classList.toggle('live', !!d.on); $('micB').textContent = d.on ? '🎙️ Live' : '🎙️'; }
+});
+
+build();
+if (NET) { render(); send({ t: 'ready' }); }
+else { G = newGame(); render(); }
+</script>
+</body>
+</html>
