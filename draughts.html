@@ -40,7 +40,7 @@ header h1{flex:1;margin:0;font-size:19px;letter-spacing:.5px}
 </head>
 <body>
 <div id="app">
-  <header><h1>♛ Yard Draughts</h1><button class="ib" id="micB" hidden>🎙️</button><button class="ib" id="quitB">✕</button></header>
+  <header><h1>♛ Yard Draughts</h1><button class="ib" id="modeB" hidden></button><button class="ib" id="micB" hidden>🎙️</button><button class="ib" id="quitB">✕</button></header>
   <div class="bar"><div class="who" id="topWho"><span class="dot"></span><span></span></div><span id="topCnt"></span></div>
   <div id="board"></div>
   <div class="bar"><div class="who" id="botWho"><span class="dot"></span><span></span></div><span id="botCnt"></span></div>
@@ -57,6 +57,9 @@ const COL = ['Red', 'Black'];
 const DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
 let G = null, seats = [], me = null, host = !NET, mySide = null, sel = null, prefix = [], sayT = null;
 const sqEls = [], pcEls = {};
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+let vsBot = lsGet('xg_dr_mode') !== '2p', lv = 'medium', botT = null;
 const send = m => { if (window.parent !== window) window.parent.postMessage(m, '*'); };
 
 /* ---------- RULES ---------- */
@@ -123,6 +126,60 @@ function apply(g, mv) {
 const samePath = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const startsWith = (path, pre) => pre.every((q, j) => path[j][0] === q[0] && path[j][1] === q[1]);
 
+/* ---------- BOT (Easy: random, Medium: looks 2 moves ahead, Hard: looks 4 moves ahead) ---------- */
+function evalBoard(g, side) {
+  let s = 0;
+  g.b.forEach((p, i) => {
+    if (!p) return;
+    const r = i >> 3, adv = p.c === 0 ? 7 - r : r;
+    const v = p.k ? 3.2 : 1 + adv * 0.06 + ((i & 7) > 1 && (i & 7) < 6 ? 0.05 : 0);
+    s += p.c === side ? v : -v;
+  });
+  return s;
+}
+function search(g, d, a, b, side) {
+  if (g.win !== null) return g.win === side ? 1000 + d : -1000 - d;
+  if (d === 0) return evalBoard(g, side);
+  const max = g.turn === side;
+  let best = max ? -1e9 : 1e9;
+  for (const m of legal(g, g.turn)) {
+    const v = search(apply(g, m), d - 1, a, b, side);
+    if (max) { if (v > best) best = v; if (v > a) a = v; }
+    else { if (v < best) best = v; if (v < b) b = v; }
+    if (b <= a) break;
+  }
+  return best;
+}
+function botPick(g, level) {
+  const moves = legal(g, g.turn);
+  if (moves.length < 2) return moves[0] || null;
+  if (level === 'easy') return moves[Math.floor(Math.random() * moves.length)];
+  const depth = level === 'hard' ? 4 : 2, noise = level === 'hard' ? 0.05 : 0.6;
+  let best = null, bestV = -1e9;
+  moves.forEach(m => {
+    const v = search(apply(g, m), depth - 1, -1e9, 1e9, g.turn) + Math.random() * noise;
+    if (v > bestV) { bestV = v; best = m; }
+  });
+  return best;
+}
+function botTurn() {
+  if (!G || G.win !== null) return false;
+  if (NET) return host && !!seats[G.turn] && !!seats[G.turn].bot;
+  return vsBot && G.turn === 1;
+}
+function maybeBot() {
+  clearTimeout(botT);
+  if (!botTurn()) return;
+  const n = G.n;
+  botT = setTimeout(() => {
+    if (!G || G.n !== n || !botTurn()) return;
+    const mv = botPick(G, NET ? lv : (lsGet('xg_level') || 'medium'));
+    if (!mv) return;
+    setGame(apply(G, mv), mv);
+    if (NET) send({ t: 'state', g: G });
+  }, 750);
+}
+
 /* ---------- SOUND ---------- */
 let AC = null;
 function tone(f, d, v, type) {
@@ -140,8 +197,9 @@ const fanfare = () => [262, 330, 392, 523, 659].forEach((f, i) => setTimeout(() 
 
 /* ---------- VIEW ---------- */
 const flip = () => NET && mySide === 1;
-const name = s => (NET && seats[s] && seats[s].name) || COL[s];
-const myTurn = () => !!G && G.win === null && (!NET || G.turn === mySide);
+const name = s => (NET && seats[s] && seats[s].name) || (!NET && vsBot ? (s ? 'XBot' : 'You') : COL[s]);
+const winLine = s => ((NET && s === mySide) || (!NET && vsBot && s === 0)) ? 'You win!' : name(s) + ' wins!';
+const myTurn = () => !!G && G.win === null && (NET ? G.turn === mySide : !(vsBot && G.turn === 1));
 function place(el, r, c) { const f = flip(); el.style.left = (f ? 7 - c : c) * 12.5 + '%'; el.style.top = (f ? 7 - r : r) * 12.5 + '%'; }
 function say(t) { clearTimeout(sayT); $('msg').textContent = t; sayT = setTimeout(() => { sayT = null; render(); }, 1600); }
 
@@ -156,10 +214,11 @@ function bar(whoId, cntId, side) {
   $(cntId).textContent = G.b.filter(p => p && p.c === side).length + ' left';
 }
 function status(LM) {
-  if (G.win !== null) return name(G.win) + ' wins!';
+  if (G.win !== null) return winLine(G.win);
+  if (!NET && vsBot && G.turn === 1) return 'XBot is thinking…';
   if (NET && mySide === null) return 'Watching. ' + name(G.turn) + ' to move.';
   if (NET && G.turn !== mySide) return 'Waiting for ' + name(G.turn) + '…';
-  const who = NET ? 'Your move' : name(G.turn) + ' to move';
+  const who = (NET || vsBot) ? 'Your move' : name(G.turn) + ' to move';
   return LM.length && LM[0].caps.length ? who + '. Capture is on, you must take!' : who;
 }
 function render() {
@@ -189,14 +248,14 @@ function render() {
   bar('topWho', 'topCnt', 1 - bottom); bar('botWho', 'botCnt', bottom);
   if (!sayT) $('msg').textContent = status(LM);
   $('over').classList.toggle('on', G.win !== null);
-  if (G.win !== null) $('overT').textContent = name(G.win) + ' wins! 🏆';
+  if (G.win !== null) $('overT').textContent = winLine(G.win) + ' 🏆';
   $('againB').hidden = NET && !host;
 }
 
 /* ---------- PLAY ---------- */
 function tap(i) {
   if (!G || G.win !== null) return;
-  if (!myTurn()) return say(NET && mySide === null ? 'You are watching this game' : 'Wait for your turn');
+  if (!myTurn()) return say(NET && mySide === null ? 'You are watching this game' : (!NET && vsBot) ? 'XBot is thinking…' : 'Wait for your turn');
   const LM = legal(G, G.turn), r = i >> 3, c = i & 7, p = G.b[i];
   if (p && p.c === G.turn && prefix.length <= 1) {
     const mine = LM.filter(m => m.path[0][0] === r && m.path[0][1] === c);
@@ -222,6 +281,7 @@ function setGame(g, mv) {
   if (mv) sfx(mv.caps.length > 0);
   if (G.win !== null && prev && prev.win === null) fanfare();
   render();
+  maybeBot();
 }
 function onAct(id, a) { /* host only: referee a guest's move */
   if (!host || !G || G.win !== null || !a || !Array.isArray(a.path)) return;
@@ -250,12 +310,18 @@ $('againB').onclick = () => {
 $('backB').onclick = () => send({ t: 'quit' });
 $('quitB').onclick = () => { if (G && G.win === null && G.n > 0 && !confirm('Leave this game?')) return; send({ t: 'quit' }); };
 $('micB').onclick = () => send({ t: 'mic' });
+function showMode() { $('modeB').textContent = vsBot ? '🤖 vs Bot' : '👥 2 Players'; }
+$('modeB').onclick = () => {
+  if (G && G.win === null && G.n > 0 && !confirm('Switch mode and start a new game?')) return;
+  vsBot = !vsBot; lsSet('xg_dr_mode', vsBot ? 'bot' : '2p'); showMode();
+  sel = null; prefix = []; clearTimeout(botT); setGame(newGame());
+};
 
 window.addEventListener('message', e => {
   if (e.source !== window.parent) return;
   const d = e.data || {};
   if (d.t === 'init') {
-    seats = (d.seats || []).slice(0, 2); me = d.me; host = !!d.host;
+    seats = (d.seats || []).slice(0, 2); me = d.me; host = !!d.host; lv = d.lv || 'medium';
     mySide = seats.findIndex(s => s.id === me); if (mySide < 0) mySide = null;
     $('micB').hidden = false;
     if (d.g && Array.isArray(d.g.b)) setGame(d.g);          /* resume after refresh */
@@ -268,7 +334,7 @@ window.addEventListener('message', e => {
 
 build();
 if (NET) { render(); send({ t: 'ready' }); }
-else { G = newGame(); render(); }
+else { $('modeB').hidden = false; showMode(); G = newGame(); render(); }
 </script>
 </body>
 </html>
