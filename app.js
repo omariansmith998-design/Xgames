@@ -95,7 +95,7 @@ $('modalClose').onclick = () => $('customModal').classList.add('hidden');
 
 const MODE_NAME = { cutthroat: 'Cut Throat (FFA)', sixlove: 'Six Love (FFA, Break)', partners: 'Partners (2v2)', boneyard: 'Boneyard (2-4 players)' };
 function renderSettingsButtons() {
-  const modeText = gameId === 'ludo' ? (ludoMode === 'lock' ? 'Lock on the Stop' : 'Regular') : (MODE_NAME[gameMode] || 'Cut Throat (FFA)');
+  const modeText = gameId === 'draughts' ? 'Standard rules' : gameId === 'ludo' ? (ludoMode === 'lock' ? 'Lock on the Stop' : 'Regular') : (MODE_NAME[gameMode] || 'Cut Throat (FFA)');
   const levelText = botLevel.charAt(0).toUpperCase() + botLevel.slice(1);
   $('qModeBtn').textContent = modeText; $('qLevelBtn').textContent = levelText;
   $('roomModeBtn').textContent = modeText; $('roomLevelBtn').textContent = levelText;
@@ -106,6 +106,7 @@ const LEVEL_ITEMS = [{ value: 'easy', label: 'Easy' }, { value: 'medium', label:
 $('qModeBtn').onclick = () => openModal('Select Game Rules', MODE_ITEMS, gameMode, v => { gameMode = v; renderSettingsButtons(); });
 $('roomModeBtn').onclick = () => {
   if (!isHost) return toast('Only the host can change the rules');
+  if (gameId === 'draughts') return toast('Draughts uses one set of rules');
   if (gameId === 'ludo') return openModal('Select Ludo Rules', [{ value: 'regular', label: 'Regular' }, { value: 'lock', label: 'Lock on the Stop' }], ludoMode, v => { ludoMode = v; renderSettingsButtons(); syncRoomState(); });
   openModal('Select Game Rules', MODE_ITEMS, gameMode, v => { gameMode = v; renderSettingsButtons(); syncRoomState(); });
 };
@@ -228,9 +229,11 @@ $('saveProfileBtn').onclick = () => {
 };
 $('editProfileBtn').onclick = openSettings;
 
-/* ---------- OTHER GAMES (Ludo runs inside an iframe: ludo.html) ---------- */
+/* ---------- OTHER GAMES (Ludo and Draughts run inside an iframe: ludo.html / draughts.html) ---------- */
 let gameId = 'dominoes', ludoMode = 'regular', gs = null, frameReady = false, qGame = 'dominoes';
 const fo = () => !$('gameFrame').classList.contains('hidden');
+const FRAME_GAMES = { ludo: 'ludo.html', draughts: 'draughts.html' };
+const GAME_NAME = { dominoes: 'Dominoes', ludo: 'Ludo', draughts: 'Draughts' };
 const toFrame = m => { const w = $('gf').contentWindow; if (w) w.postMessage(m, '*'); };
 function openFrame(src) {
   frameReady = false;
@@ -242,7 +245,9 @@ function closeFrame() { $('gameFrame').classList.add('hidden'); $('gf').src = 'a
 const CH = document.querySelectorAll('.gamechips .chip');
 const cs = CH[2] && CH[2].querySelector('small'); if (cs) cs.remove();
 [[0, 'dominoes'], [2, 'ludo']].forEach(([i, g]) => { CH[i].onclick = () => { if (!isHost) return toast('Only the host picks the game'); gameId = g; renderLobby(); syncRoomState(); }; });
-$('qGameBtn').onclick = () => { qGame = qGame === 'ludo' ? 'dominoes' : 'ludo'; $('qGameBtn').textContent = 'Game: ' + (qGame === 'ludo' ? 'Ludo' : 'Dominoes'); };
+const DI = [...CH].findIndex(c => /draught|checker/i.test(c.textContent));
+if (DI > -1) { const ds = CH[DI].querySelector('small'); if (ds) ds.remove(); CH[DI].onclick = () => { if (!isHost) return toast('Only the host picks the game'); gameId = 'draughts'; renderLobby(); syncRoomState(); }; }
+$('qGameBtn').onclick = () => { qGame = qGame === 'dominoes' ? 'ludo' : qGame === 'ludo' ? 'draughts' : 'dominoes'; $('qGameBtn').textContent = 'Game: ' + GAME_NAME[qGame]; };
 
 /* ---------- ROOM SYNC ---------- */
 function snapshot() {
@@ -308,9 +313,9 @@ function applyState(st, force) {
     renderLobby();
   }
 
-  if (roomStatus === 'playing' && gameId === 'ludo') {
+  if (roomStatus === 'playing' && FRAME_GAMES[gameId]) {
     $('lobby').classList.add('hidden');
-    if (!fo()) openFrame('ludo.html?net=1');
+    if (!fo()) openFrame(FRAME_GAMES[gameId] + '?net=1');
     else if (!isHost && frameReady && st.gs) toFrame({ t: 'state', g: st.gs });
   } else if (roomStatus === 'playing' && gameHidden()) {
     $('lobby').classList.add('hidden'); $('game').classList.remove('hidden');
@@ -421,7 +426,7 @@ function handleMove(mv) {
 /* ---------- HOME ---------- */
 $('quickBtn').onclick = () => {
   if (!myNickname) return initProfile();
-  if (qGame === 'ludo') { openFrame('ludo.html'); return; }
+  if (FRAME_GAMES[qGame]) { openFrame(FRAME_GAMES[qGame]); return; }
   if (AC.state === 'suspended') AC.resume();
   roomCode = ''; isHost = true; hostClientId = myClientId; mySeatPos = 'S'; joinConfirmed = true; roomStatus = 'playing';
   botN = 0;
@@ -544,6 +549,7 @@ $('roomBtn').onclick = backToRoom;
 
 $('botBtn').onclick = () => {
   if (!isHost) return toast('Only host can add bots');
+  if (gameId === 'draughts' && lobby.length >= 2) return toast('Draughts is 2 players only');
   if (lobby.length >= MAX_ROOM) return toast('Room is full');
   const freePos = freeSeat();
   if (!freePos) return toast('No free seat. Remove a player or bot first.');
@@ -589,8 +595,9 @@ function renderLobby() {
 
   const me = lobby.find(p => p.clientId === myClientId);
   $('pc').textContent = lobby.length;
-  $('startBtn').textContent = gameId === 'ludo' ? '▶ Start Ludo' : '▶ Start Yard Dominoes';
+  $('startBtn').textContent = FRAME_GAMES[gameId] ? '▶ Start ' + GAME_NAME[gameId] : '▶ Start Yard Dominoes';
   CH.forEach((c, i) => c.classList.toggle('on', (i === 0 && gameId === 'dominoes') || (i === 2 && gameId === 'ludo')));
+  if (DI > -1) CH[DI].classList.toggle('on', gameId === 'draughts');
   $('startBtn').classList.toggle('hidden', !isHost);
   $('botBtn').classList.toggle('hidden', !isHost);
   $('guestWaitMsg').classList.toggle('hidden', isHost);
@@ -603,6 +610,7 @@ function renderLobby() {
 
 function needPlayersMsg() {
   const n = lobby.length;
+  if (gameId === 'draughts') return n < 2 ? 'Draughts needs 2 players. Invite a friend or tap 🤖 +Bot.' : n > 2 ? 'Draughts is 2 players only.' : '';
   if (gameId === 'ludo') return n < 2 ? 'Ludo needs at least 2 players. Invite a friend or tap 🤖 +Bot.' : '';
   if (gameMode === 'boneyard') return n < 2 ? 'Boneyard needs at least 2 players. Invite a friend or tap 🤖 +Bot.' : '';
   return n < 4 ? 'This mode needs 4 players (' + (4 - n) + ' more). Invite friends, tap 🤖 +Bot, or switch to Boneyard.' : '';
@@ -614,7 +622,7 @@ $('startBtn').onclick = () => {
   const need = needPlayersMsg();
   if (need) return toast(need);
   roomStatus = 'playing';
-  if (gameId === 'ludo') { gs = null; $('lobby').classList.add('hidden'); openFrame('ludo.html?net=1'); syncRoomState(); return; }
+  if (FRAME_GAMES[gameId]) { gs = null; $('lobby').classList.add('hidden'); openFrame(FRAME_GAMES[gameId] + '?net=1'); syncRoomState(); return; }
   newMatch();
 };
 
@@ -1216,7 +1224,7 @@ function refresh() {
 
 $('againBtn').onclick = () => { if (isHost) newMatch(); };
 
-/* ---------- LUDO CONNECTION (talks to ludo.html inside the iframe) ---------- */
+/* ---------- LUDO + DRAUGHTS CONNECTION (talks to the game inside the iframe) ---------- */
 window.addEventListener('message', e => {
   if (e.source !== $('gf').contentWindow) return;
   const d = e.data || {};
