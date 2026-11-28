@@ -1233,11 +1233,13 @@ window.addEventListener('message', e => {
     if ($('gf').src.indexOf('net=1') > -1) {
       toFrame({ t: 'init', seats: lobby.map(p => ({ id: p.clientId, name: p.name, bot: !!p.isBot })), mode: ludoMode, lv: botLevel, host: isHost, me: myClientId, g: gs || null });
       toFrame({ t: 'mic', on: micActive });
+      toFrame({ t: 'muted', ids: [...mutedPlayers] });
       if (!isHost && gs) toFrame({ t: 'state', g: gs });
     }
   } else if (d.t === 'state' && isHost) { gs = d.g; syncRoomState(); }
   else if (d.t === 'act' && !isHost && roomSubscription) roomSubscription.send({ type: 'broadcast', event: 'GAME_ACT', payload: { clientId: myClientId, a: d.a } });
   else if (d.t === 'kick' && isHost) { lobby = lobby.filter(p => p.clientId !== d.id); syncRoomState(); }
+  else if (d.t === 'mute' && typeof d.id === 'string') { toggleMutePlayer(d.id); toFrame({ t: 'muted', ids: [...mutedPlayers] }); }
   else if (d.t === 'mic') $('micBtn').click();
   else if (d.t === 'quit') { if (roomCode && isHost) backToRoom(); else if (roomCode) leaveToHome(); else closeFrame(); }
 });
